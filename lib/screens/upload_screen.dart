@@ -3,6 +3,7 @@ import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
+import '../models/code_type.dart';
 import '../models/product.dart';
 import '../providers/history_provider.dart';
 import '../providers/upload_provider.dart';
@@ -134,6 +135,7 @@ class _UploadScreenState extends State<UploadScreen> {
         _section('1. Файл с кодами (столбец B)', _buildFileBlock(p)),
         _section('2. Терминал', _TerminalField(provider: p)),
         _section('3. Товар', _ProductField(provider: p)),
+        _section('4. Тип товара (обязательно)', _CodeTypeField(provider: p)),
         const SizedBox(height: 8),
         SizedBox(
           height: 48,
@@ -150,6 +152,13 @@ class _UploadScreenState extends State<UploadScreen> {
                 : 'Выгрузить коды (${p.codes.length})'),
           ),
         ),
+        if (!p.isUploading && p.codeType == null) ...[
+          const SizedBox(height: 8),
+          Text(
+            'Выберите тип товара — без него кнопка «Выгрузить» неактивна.',
+            style: TextStyle(color: Theme.of(context).colorScheme.error),
+          ),
+        ],
         if (p.outcome != null) ...[
           const SizedBox(height: 16),
           ResultBanner(
@@ -564,6 +573,127 @@ class _ProductField extends StatelessWidget {
               'Показывать удалённые и дубликаты (#удалено#, #дубликат#)'),
         ),
       ],
+    );
+  }
+}
+
+/// Тип товара: «весовой» или «с фиксированным весом».
+///
+/// Поле обязательное — без него терминал не примет коды, поэтому выбор не
+/// предустановлен: человек должен каждый раз подтвердить тип осознанно.
+class _CodeTypeField extends StatelessWidget {
+  final UploadProvider provider;
+  const _CodeTypeField({required this.provider});
+
+  @override
+  Widget build(BuildContext context) {
+    final p = provider;
+    final scheme = Theme.of(context).colorScheme;
+    final missing = p.codeType == null;
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Wrap(
+          spacing: 12,
+          runSpacing: 12,
+          children: [
+            for (final type in CodeType.values)
+              _TypeCard(
+                type: type,
+                selected: p.codeType == type,
+                onTap: p.isUploading ? null : () => p.setCodeType(type),
+              ),
+          ],
+        ),
+        const SizedBox(height: 8),
+        Text(
+          missing
+              ? 'Тип не выбран — выгрузка недоступна. Терминал требует его в каждом коде.'
+              : 'В запрос уйдёт "type": "${p.codeType!.apiValue}" для каждого кода.',
+          style: TextStyle(
+            color: missing ? scheme.error : scheme.onSurfaceVariant,
+            fontSize: 12.5,
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _TypeCard extends StatelessWidget {
+  final CodeType type;
+  final bool selected;
+  final VoidCallback? onTap;
+
+  const _TypeCard({
+    required this.type,
+    required this.selected,
+    this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final color = selected ? scheme.primary : scheme.outlineVariant;
+
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(12),
+      child: Container(
+        width: 320,
+        padding: const EdgeInsets.all(12),
+        decoration: BoxDecoration(
+          borderRadius: BorderRadius.circular(12),
+          border: Border.all(color: color, width: selected ? 2 : 1),
+          color: selected
+              ? scheme.primaryContainer.withAlpha(80)
+              : scheme.surfaceContainerLow,
+        ),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Icon(
+              selected
+                  ? Icons.radio_button_checked
+                  : Icons.radio_button_unchecked,
+              size: 20,
+              color: selected ? scheme.primary : scheme.outline,
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    type.label,
+                    style: TextStyle(
+                      fontWeight: selected ? FontWeight.w600 : FontWeight.normal,
+                    ),
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    type.description,
+                    style: TextStyle(
+                      fontSize: 12,
+                      color: scheme.onSurfaceVariant,
+                    ),
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    'type: ${type.apiValue}',
+                    style: TextStyle(
+                      fontSize: 11.5,
+                      fontFamily: 'monospace',
+                      color: scheme.onSurfaceVariant,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
     );
   }
 }

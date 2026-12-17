@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 
+import '../models/code_type.dart';
 import '../models/marking_code.dart';
 import '../models/product.dart';
 import '../models/upload_record.dart';
@@ -59,6 +60,10 @@ class UploadProvider extends ChangeNotifier {
   bool showHiddenProducts = false;
   Product? selectedProduct;
 
+  /// Тип товара для выгрузки. Обязателен: пока не выбран, кнопка «Выгрузить»
+  /// неактивна — терминал по-разному обрабатывает штучный и весовой товар.
+  CodeType? codeType;
+
   bool isUploading = false;
   String? progressText;
   UploadOutcome? outcome;
@@ -82,7 +87,8 @@ class UploadProvider extends ChangeNotifier {
       !isUploading &&
       codes.isNotEmpty &&
       terminal != null &&
-      selectedProduct != null;
+      selectedProduct != null &&
+      codeType != null;
 
   // ------------------------------ загрузка данных ------------------------------
 
@@ -121,6 +127,13 @@ class UploadProvider extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Выбор типа товара. Сбросить в null нельзя: тип обязателен для выгрузки.
+  void setCodeType(CodeType type) {
+    if (type == codeType) return;
+    codeType = type;
+    notifyListeners();
+  }
+
   void clearOutcome() {
     outcome = null;
     notifyListeners();
@@ -131,6 +144,7 @@ class UploadProvider extends ChangeNotifier {
     parsed = null;
     nameMismatchWarning = null;
     productAutoSelected = false;
+    codeType = null;
     notifyListeners();
   }
 
@@ -143,6 +157,8 @@ class UploadProvider extends ChangeNotifier {
       final result = await ExcelService.readCodes(path);
       fileName = name;
       parsed = result;
+      // Тип выбирается осознанно для каждого файла — прошлый выбор не наследуем.
+      codeType = null;
 
       // Подсказка из файла (F2) — чтобы человек не выбрал не тот товар.
       _autoSelectByName(result.productNameFromFile);
@@ -243,9 +259,14 @@ class UploadProvider extends ChangeNotifier {
     final t = terminal;
     final product = selectedProduct;
     final token = _settings.token;
+    final type = codeType;
 
     if (t == null) return _finish(false, 'Некорректный адрес терминала');
     if (product == null) return _finish(false, 'Не выбран товар');
+    if (type == null) {
+      return _finish(false,
+          'Не выбран тип товара: укажите «Весовой товар» или «Товар с фиксированным весом»');
+    }
     if (token.isEmpty) {
       return _finish(false, 'Не задан токен авторизации (вкладка «Настройки»)');
     }
@@ -275,7 +296,10 @@ class UploadProvider extends ChangeNotifier {
       final batch = batches[i];
       final b64 = batch.map(CodeProcessor.toBase64).toList();
       final res = await api.uploadCodes(
-          terminal: t, base64Codes: b64, productId: product.id);
+          terminal: t,
+          base64Codes: b64,
+          productId: product.id,
+          codeType: type);
       lastStatus = res.statusCode;
 
       if (!res.ok) {
@@ -307,6 +331,7 @@ class UploadProvider extends ChangeNotifier {
         uploadedAt: now,
         author: Platform.localHostname,
         pendingRecord: true,
+        codeType: type.apiValue,
       );
       recordId = await _db.saveUpload(record, accepted);
       await _settings.addRecentUrl(terminalUrl.trim());
@@ -384,6 +409,7 @@ class UploadProvider extends ChangeNotifier {
       // После успешной выгрузки файл сбрасываем, чтобы не отправить повторно.
       fileName = null;
       parsed = null;
+      codeType = null;
     }
     notifyListeners();
     return outcome!;

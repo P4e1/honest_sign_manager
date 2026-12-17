@@ -78,7 +78,7 @@ class SyncService {
     final pendingTombstones = await _db.getPendingTombstones();
     for (final record in pendingTombstones) {
       try {
-        await _store.writeTombstone(record.storeId);
+        await _store.writeTombstone(record.storeId, machine: record.deletedBy);
         await _db.markTombstoneSynced(record.storeId);
         pushed++;
       } catch (_) {
@@ -101,13 +101,17 @@ class SyncService {
     }
 
     // 4. Надгробия с шары → пометить удалёнными в кеше.
-    final tombstoneIds = await _store.readTombstones();
-    for (final storeId in tombstoneIds) {
+    final tombstones = await _store.readTombstones();
+    for (final t in tombstones) {
       try {
         // Ищем запись по storeId; если уже удалена — пропускаем.
-        final rows = await _db.getRecordByStoreId(storeId);
+        final rows = await _db.getRecordByStoreId(t.storeId);
         if (rows != null && rows.isLoaded) {
-          await _db.markRecordDeletedByStoreId(storeId);
+          await _db.markRecordDeletedByStoreId(
+            t.storeId,
+            deletedBy: t.machine,
+            deletedAt: t.deletedAt,
+          );
           tombstoned++;
         }
       } catch (_) {
@@ -134,6 +138,7 @@ class SyncService {
       status: j['status'] as String? ?? RecordStatus.loaded,
       uploadedAt: DateTime.parse(j['uploadedAt'] as String),
       author: j['machine'] as String? ?? '',
+      codeType: j['codeType'] as String?,
       pendingRecord: false,
       pendingTombstone: false,
     );

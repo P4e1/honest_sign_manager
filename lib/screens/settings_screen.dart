@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 
+import '../providers/monitor_provider.dart';
 import '../providers/upload_provider.dart';
 import '../services/database_service.dart';
 import '../services/excel_service.dart';
@@ -29,6 +30,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
   bool _importOk = true;
 
   late final _storeCtrl = TextEditingController(text: _settings.storePath);
+  late final _thresholdCtrl =
+      TextEditingController(text: _settings.threshold.toString());
+  late final _concurrencyCtrl =
+      TextEditingController(text: _settings.concurrency.toString());
   bool _checkingStore = false;
   String? _storeCheckResult;
   bool _storeCheckOk = false;
@@ -38,6 +43,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
     _tokenCtrl.dispose();
     _batchCtrl.dispose();
     _storeCtrl.dispose();
+    _thresholdCtrl.dispose();
+    _concurrencyCtrl.dispose();
     super.dispose();
   }
 
@@ -84,6 +91,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
       await context.read<DatabaseService>().replaceProducts(result.products);
       if (!mounted) return;
       await context.read<UploadProvider>().reloadProducts();
+      if (!mounted) return;
+      // Справочник общий для выгрузки и мониторинга — обновляем оба.
+      await context.read<MonitorProvider>().reloadProducts();
 
       final hidden = result.products.where((p) => p.isHidden).length;
       final warn = result.errors.isEmpty
@@ -280,6 +290,55 @@ class _SettingsScreenState extends State<SettingsScreen> {
             const SizedBox(height: 8),
             ResultBanner(success: _storeCheckOk, message: _storeCheckResult!),
           ],
+        ]),
+        _card('Мониторинг: порог «пора заказывать»', [
+          const Text(
+            'Остатки ниже этого числа подсвечиваются красным, '
+            'а в отчёте помечаются отдельно.',
+          ),
+          const SizedBox(height: 12),
+          SizedBox(
+            width: 180,
+            child: TextField(
+              controller: _thresholdCtrl,
+              keyboardType: TextInputType.number,
+              decoration: const InputDecoration(
+                border: OutlineInputBorder(),
+                labelText: 'Штук',
+              ),
+              onChanged: (value) {
+                final parsed = int.tryParse(value);
+                if (parsed != null && parsed >= 0) {
+                  _settings.setThreshold(parsed);
+                  context.read<MonitorProvider>().setFilterValue(parsed);
+                }
+              },
+            ),
+          ),
+        ]),
+        _card('Мониторинг: производительность', [
+          const Text(
+            'Сколько запросов к одному терминалу отправлять одновременно. '
+            'По замерам 8 дают ускорение в 5 раз; больше — терминал не успевает.',
+          ),
+          const SizedBox(height: 12),
+          SizedBox(
+            width: 180,
+            child: TextField(
+              controller: _concurrencyCtrl,
+              keyboardType: TextInputType.number,
+              decoration: const InputDecoration(
+                border: OutlineInputBorder(),
+                labelText: 'Запросов сразу',
+              ),
+              onChanged: (value) {
+                final parsed = int.tryParse(value);
+                if (parsed != null && parsed >= 1 && parsed <= 32) {
+                  _settings.setConcurrency(parsed);
+                }
+              },
+            ),
+          ),
         ]),
         _card('О данных', [
           SelectableText('Локальный кеш: $dbPath'),

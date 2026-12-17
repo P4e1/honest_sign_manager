@@ -14,6 +14,15 @@ class StoreRecord {
   const StoreRecord(this.storeId, this.json);
 }
 
+/// Надгробие записи: кто и когда удалил её с терминала.
+class Tombstone {
+  final String storeId;
+  final String machine;
+  final DateTime? deletedAt;
+
+  const Tombstone(this.storeId, {this.machine = '', this.deletedAt});
+}
+
 /// Источник правды — сетевая папка (SMB / UNC).
 ///
 ///  <root>/store/records/<year>/<storeId>.json  — неизменяемые JSON выгрузок
@@ -81,8 +90,11 @@ class SharedStore {
       'codesCount': record.codesCount,
       'httpStatus': record.httpStatus,
       'status': RecordStatus.loaded,
+      'codeType': record.codeType,
       'uploadedAt': record.uploadedAt.toIso8601String(),
-      'machine': Platform.localHostname,
+      'machine': record.author.trim().isNotEmpty
+          ? record.author.trim()
+          : Platform.localHostname,
       'base64Codes': codes.map((c) => c.base64).toList(),
       'rawCodes': codes.map((c) => c.raw).toList(),
     };
@@ -97,25 +109,42 @@ class SharedStore {
 
   // ─── Надгробия ───────────────────────────────────────────────────────────────
 
-  Future<Set<String>> readTombstones() async {
+  /// Читает надгробия вместе с именем компьютера, с которого удалили.
+  Future<List<Tombstone>> readTombstones() async {
     final dir = Directory(p.join(rootPath, 'store', 'tombstones'));
-    if (!await dir.exists()) return const {};
-    final ids = <String>{};
+    if (!await dir.exists()) return const [];
+    final result = <Tombstone>[];
     await for (final e in dir.list()) {
-      if (e is File && e.path.endsWith('.json')) {
-        ids.add(p.basenameWithoutExtension(e.path));
+      if (e is! File || !e.path.endsWith('.json')) continue;
+      final id = p.basenameWithoutExtension(e.path);
+      var machine = '';
+      DateTime? deletedAt;
+      try {
+        final raw = await e.readAsString(encoding: utf8);
+        final json = jsonDecode(raw);
+        if (json is Map) {
+          final m = json['machine'];
+          if (m is String) machine = m.trim();
+          final d = json['deletedAt'];
+          if (d is String) deletedAt = DateTime.tryParse(d);
+        }
+      } catch (_) {
+        // Старый или повреждённый файл — запись всё равно считаем удалённой.
       }
+      result.add(Tombstone(id, machine: machine, deletedAt: deletedAt));
     }
-    return ids;
+    return result;
   }
 
-  Future<void> writeTombstone(String storeId) async {
+  Future<void> writeTombstone(String storeId, {String? machine}) async {
     final dir = Directory(p.join(rootPath, 'store', 'tombstones'));
     await dir.create(recursive: true);
     final payload = {
       'storeId': storeId,
       'deletedAt': DateTime.now().toIso8601String(),
-      'machine': Platform.localHostname,
+      'machine': (machine == null || machine.trim().isEmpty)
+          ? Platform.localHostname
+          : machine.trim(),
     };
     await File(p.join(dir.path, '$storeId.json'))
         .writeAsString(jsonEncode(payload), encoding: utf8);

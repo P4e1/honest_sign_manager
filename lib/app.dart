@@ -3,10 +3,11 @@ import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:provider/provider.dart';
 
 import 'providers/history_provider.dart';
-import 'providers/stock_provider.dart';
+import 'providers/monitor_provider.dart';
 import 'screens/history_screen.dart';
+import 'screens/monitoring_screen.dart';
 import 'screens/settings_screen.dart';
-import 'screens/stock_screen.dart';
+import 'screens/terminals_screen.dart';
 import 'screens/upload_screen.dart';
 
 class MyApp extends StatelessWidget {
@@ -15,7 +16,7 @@ class MyApp extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
-      title: 'Коды ЧЗ — выгрузка на терминал',
+      title: 'Коды ЧЗ — выгрузка и мониторинг',
       debugShowCheckedModeBanner: false,
       theme: ThemeData(
         useMaterial3: true,
@@ -46,8 +47,9 @@ class _HomeShellState extends State<HomeShell> {
 
   void _select(int index) {
     setState(() => _index = index);
-    if (index == 1) context.read<StockProvider>().init();
-    if (index == 2) context.read<HistoryProvider>().load();
+    if (index == 1) context.read<HistoryProvider>().load();
+    if (index == 2) context.read<MonitorProvider>().init();
+    if (index == 3) context.read<MonitorProvider>().reloadTerminals();
   }
 
   @override
@@ -66,13 +68,18 @@ class _HomeShellState extends State<HomeShell> {
                 label: Text('Выгрузка'),
               ),
               NavigationRailDestination(
-                icon: Icon(Icons.inventory_2_outlined),
-                selectedIcon: Icon(Icons.inventory_2),
-                label: Text('Остатки'),
-              ),
-              NavigationRailDestination(
                 icon: Icon(Icons.history),
                 label: Text('История'),
+              ),
+              NavigationRailDestination(
+                icon: Icon(Icons.monitor_heart_outlined),
+                selectedIcon: Icon(Icons.monitor_heart),
+                label: Text('Мониторинг'),
+              ),
+              NavigationRailDestination(
+                icon: Icon(Icons.router_outlined),
+                selectedIcon: Icon(Icons.router),
+                label: Text('Терминалы'),
               ),
               NavigationRailDestination(
                 icon: Icon(Icons.settings_outlined),
@@ -87,8 +94,9 @@ class _HomeShellState extends State<HomeShell> {
               index: _index,
               children: const [
                 UploadScreen(),
-                StockScreen(),
                 HistoryScreen(),
+                MonitoringScreen(),
+                TerminalsScreen(),
                 SettingsScreen(),
               ],
             ),

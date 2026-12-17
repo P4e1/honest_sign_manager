@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
+import '../models/code_type.dart';
 import '../models/vault.dart';
 import '../providers/vault_provider.dart';
 import '../utils/terminal_address.dart';
@@ -52,6 +53,8 @@ class _VaultPanelState extends State<VaultPanel> {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               const Text(
+                'Сверка с историей печати выполняется ЗА ВСЁ ВРЕМЯ — '
+                'независимо от периода, выбранного в «Остатках».\n'
                 'Все коды из истории этого терминала будут удалены с него '
                 'и сохранены в файл. После этого можно будет изменить '
                 'справочник товаров — терминал не будет его блокировать.',
@@ -115,37 +118,80 @@ class _VaultPanelState extends State<VaultPanel> {
   }
 
   Future<void> _restore(Withdrawal withdrawal) async {
+    final provider = context.read<VaultProvider>();
+    // Тип товара обязателен в каждом коде. Новые файлы изъятия хранят его сами;
+    // для старых файлов без типа выбор делается здесь, иначе «Вернуть» недоступна.
+    final untyped = await provider.untypedCount(withdrawal);
+    if (!mounted) return;
+
+    CodeType? selectedType;
     final confirmed = await showDialog<bool>(
       context: context,
-      builder: (ctx) => AlertDialog(
-        icon: const Icon(Icons.upload_file, size: 36, color: Colors.green),
-        title: const Text('Вернуть коды на терминал?'),
-        content: SizedBox(
-          width: 480,
-          child: Text(
-            'Изъятие от ${formatDateTime(withdrawal.createdAt)}\n'
-            'Терминал: ${withdrawal.terminalKey}\n'
-            'Кодов: ${withdrawal.codesCount}'
-            '${withdrawal.reason == null ? '' : '\nПричина: ${withdrawal.reason}'}\n\n'
-            'Коды будут загружены заново, сгруппированные по товарам. '
-            'Записи в истории вернутся в статус «Загружено».',
-          ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx, false),
-            child: const Text('Отмена'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(ctx, true),
-            child: const Text('Вернуть'),
-          ),
-        ],
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setLocal) {
+          final needType = untyped > 0;
+          final canConfirm = !needType || selectedType != null;
+          return AlertDialog(
+            icon: const Icon(Icons.upload_file, size: 36, color: Colors.green),
+            title: const Text('Вернуть коды на терминал?'),
+            content: SizedBox(
+              width: 520,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    'Изъятие от ${formatDateTime(withdrawal.createdAt)}\n'
+                    'Терминал: ${withdrawal.terminalKey}\n'
+                    'Кодов: ${withdrawal.codesCount}'
+                    '${withdrawal.reason == null ? '' : '\nПричина: ${withdrawal.reason}'}\n\n'
+                    'Коды будут загружены заново, сгруппированные по товарам. '
+                    'Записи в истории вернутся в статус «Загружено».',
+                  ),
+                  if (needType) ...[
+                    const SizedBox(height: 16),
+                    Text(
+                      'Тип товара (обязательно): у $untyped код(ов) тип не сохранён '
+                      '— файл изъятия создан до появления этого поля.',
+                      style: TextStyle(
+                        fontWeight: FontWeight.w600,
+                        color: selectedType == null
+                            ? Theme.of(ctx).colorScheme.error
+                            : null,
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    for (final type in CodeType.values)
+                      RadioListTile<CodeType>(
+                        value: type,
+                        groupValue: selectedType,
+                        dense: true,
+                        contentPadding: EdgeInsets.zero,
+                        title: Text(type.label),
+                        subtitle: Text('"type": "${type.apiValue}"'),
+                        onChanged: (v) => setLocal(() => selectedType = v),
+                      ),
+                  ],
+                ],
+              ),
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(ctx, false),
+                child: const Text('Отмена'),
+              ),
+              FilledButton(
+                onPressed: canConfirm ? () => Navigator.pop(ctx, true) : null,
+                child: const Text('Вернуть'),
+              ),
+            ],
+          );
+        },
       ),
     );
 
     if (confirmed != true || !mounted) return;
-    await context.read<VaultProvider>().restore(withdrawal);
+    await provider.restore(withdrawal, fallbackType: selectedType);
   }
 
   @override
@@ -188,6 +234,9 @@ class _VaultPanelState extends State<VaultPanel> {
 
             if (p.isBusy) ...[
               LinearProgressIndicator(
+                // Доля известна на проверке карточек — тогда полоса показывает,
+                // сколько пройдено, а не просто крутится.
+                value: p.progressValue,
                 minHeight: 4,
                 borderRadius: BorderRadius.circular(2),
               ),

@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:flutter/material.dart';
 
 import '../models/marking_code.dart';
@@ -72,6 +74,7 @@ class HistoryProvider extends ChangeNotifier {
           r.terminalUrl,
           r.fileName,
           r.author,
+          r.deletedBy,
           r.storeId,
         ].join(' ').toLowerCase();
         if (!haystack.contains(q)) return false;
@@ -163,19 +166,67 @@ class HistoryProvider extends ChangeNotifier {
             : 'Ошибка ${res.statusCode}: ${res.error}';
       }
 
-      // Сохраняем локально. Надгробие досылаем на шару.
-      await _db.markRecordDeleted(record.id!, pendingTombstone: true);
+      // Сохраняем локально и запоминаем компьютер, с которого удалили.
+      final machine = Platform.localHostname;
+      await _db.markRecordDeleted(record.id!,
+          pendingTombstone: true, deletedBy: machine);
 
       // Пробуем сразу досдать надгробие на шару.
-      final storePath = _settings.storePath;
-      if (storePath.isNotEmpty) {
-        try {
-          final store = SharedStore(storePath);
-          await store.writeTombstone(record.storeId);
-          await _db.markTombstoneSynced(record.storeId);
-        } catch (_) {
-          // Шара недоступна — надгробие в очереди, дойдёт при следующей синхронизации.
-        }
+      await _writeTombstone(record.storeId, machine);
+
+      _all = await _db.getRecords();
+      return null;
+    } finally {
+      deletingId = null;
+      notifyListeners();
+    }
+  }
+
+  /// Удаляет выбранные коды записи (например, выделенные Shift) с терминала.
+  /// Возвращает текст ошибки или null при успехе.
+  Future<String?> deleteSelectedCodes(
+      UploadRecord record, List<MarkingCode> selected) async {
+    if (selected.isEmpty) return 'Не выбрано ни одного кода';
+
+    final token = _settings.token;
+    if (token.isEmpty) {
+      return 'Не задан токен авторизации (вкладка «Настройки»)';
+    }
+
+    final terminal = TerminalAddress.tryParse(record.terminalUrl);
+    if (terminal == null) {
+      return 'Некорректный адрес терминала в записи';
+    }
+
+    deletingId = record.id;
+    notifyListeners();
+
+    try {
+      final res = await TerminalApi(token).deleteCodes(
+        terminal: terminal,
+        base64Codes: selected.map((c) => c.base64).toList(),
+      );
+
+      if (!res.ok) {
+        return res.statusCode == null
+            ? res.error
+            : 'Ошибка ${res.statusCode}: ${res.error}';
+      }
+
+      final all = await _db.getCodes(record.id!);
+      final ids = selected.map((c) => c.id).whereType<int>().toSet();
+      final remaining = all.length - all.where((c) => ids.contains(c.id)).length;
+      final machine = Platform.localHostname;
+
+      if (remaining <= 0) {
+        // Удалены все коды — запись целиком становится удалённой.
+        await _db.markRecordDeleted(record.id!,
+            pendingTombstone: true, deletedBy: machine);
+        await _writeTombstone(record.storeId, machine);
+      } else {
+        // Частичное удаление: убираем только выбранные коды и правим счётчик.
+        await _db.deleteCodesByIds(ids.toList());
+        await _db.updateRecordCodesCount(record.id!, remaining);
       }
 
       _all = await _db.getRecords();
@@ -183,6 +234,19 @@ class HistoryProvider extends ChangeNotifier {
     } finally {
       deletingId = null;
       notifyListeners();
+    }
+  }
+
+  /// Пишет надгробие на шару; при недоступности оставляет в очереди.
+  Future<void> _writeTombstone(String storeId, String machine) async {
+    final storePath = _settings.storePath;
+    if (storePath.isEmpty) return;
+    try {
+      final store = SharedStore(storePath);
+      await store.writeTombstone(storeId, machine: machine);
+      await _db.markTombstoneSynced(storeId);
+    } catch (_) {
+      // Шара недоступна — надгробие в очереди, дойдёт при синхронизации.
     }
   }
 }

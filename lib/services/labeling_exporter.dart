@@ -1,94 +1,83 @@
-import 'dart:convert';
-import 'dart:io';
 import 'dart:typed_data';
 
 import '../models/labeling_record.dart';
 import '../models/product.dart';
-import '../providers/stock_provider.dart';
-import '../utils/terminal_address.dart';
+import '../models/stock_period.dart';
+import '../models/terminal.dart';
 import 'xlsx_writer.dart';
 
-/// Формирование Excel-отчёта о нанесении кодов ЧЗ.
+/// Отчёт о нанесении кодов ЧЗ по одному товару на одном терминале.
+///
+/// Логика взята из приложения выгрузки, но с одним отличием: там
+/// в сводке была строка «свободные минус незапечатанные», потому что
+/// приложение знало, сколько кодов оно само загрузило. Монитор кодов
+/// не загружает, поэтому вместо этой проверки он пишет пояснение —
+/// иначе расхождение показывало бы ерунду.
 class LabelingExporter {
-  static Future<void> writeStockReport({
-    required String path,
+  static Uint8List buildReport({
     required Product product,
-    required TerminalAddress terminal,
-    required StockReport report,
-    required StockPeriod period,
-    required DateTime generatedAt,
-  }) async {
-    final bytes = buildStockReport(
-      product: product,
-      terminal: terminal,
-      report: report,
-      period: period,
-      generatedAt: generatedAt,
-    );
-    await File(path).writeAsBytes(bytes, flush: true);
-  }
-
-  static Uint8List buildStockReport({
-    required Product product,
-    required TerminalAddress terminal,
-    required StockReport report,
+    required Terminal terminal,
+    required int freeCount,
+    required List<LabelingRecord> labeling,
     required StockPeriod period,
     required DateTime generatedAt,
   }) {
-    final sheets = <XlsxSheet>[
-      _summarySheet(product, terminal, report, period, generatedAt),
+    final printed = labeling.where((r) => r.isPrinted).toList();
+    final cancelled = labeling.where((r) => r.isCancelled).toList();
+    final locked = labeling.where((r) => r.isLocked).toList();
+
+    return XlsxWriter.build([
+      _summary(
+        product: product,
+        terminal: terminal,
+        freeCount: freeCount,
+        printed: printed.length,
+        cancelled: cancelled.length,
+        locked: locked.length,
+        period: period,
+        generatedAt: generatedAt,
+      ),
       _codesSheet(
         title: 'Напечатаны',
         note: 'Статус Ready — коды нанесены на товар',
-        codes: report.printed,
-      ),
-      _codesSheet(
-        title: 'Не напечатаны',
-        note: 'Загружены через приложение, но нанесения нет',
-        codes: const [],
-        rawOnly: report.notPrintedCodes,
+        codes: printed,
       ),
       _codesSheet(
         title: 'Отменены',
         note: 'Статус Cancelled — печать отменена',
-        codes: report.cancelled,
+        codes: cancelled,
       ),
       _codesSheet(
         title: 'В обработке',
         note: 'Статус Locked — запись ещё обрабатывается станцией',
-        codes: report.locked,
+        codes: locked,
       ),
-    ];
-    return XlsxWriter.build(sheets);
+    ]);
   }
 
-  // ─── Лист 1: сводка ─────────────────────────────────────────────────────────
-
-  static XlsxSheet _summarySheet(
-    Product product,
-    TerminalAddress terminal,
-    StockReport report,
-    StockPeriod period,
-    DateTime generatedAt,
-  ) {
-    final printed = report.printed.length;
-    final cancelled = report.cancelled.length;
-    final locked = report.locked.length;
-    final notPrinted = report.notPrintedCodes.length;
-
+  static XlsxSheet _summary({
+    required Product product,
+    required Terminal terminal,
+    required int freeCount,
+    required int printed,
+    required int cancelled,
+    required int locked,
+    required StockPeriod period,
+    required DateTime generatedAt,
+  }) {
     final rows = <List<Object?>>[
       ['Отчёт о нанесении кодов Честный Знак'],
       [],
       ['Товар', '${product.id} — ${product.name}'],
-      ['Терминал', terminal.key],
-      ['Адрес', terminal.baseUrl],
+      ['Терминал', terminal.name],
+      ['Адрес', terminal.url],
       ['Период', period.label],
       ['Сформирован', _dateTime(generatedAt)],
       [],
       ['Показатель', 'Значение', 'Пояснение'],
       [
         'Свободных кодов (NEW)',
-        report.freeCount,
+        freeCount,
         'Остаток на терминале, доступен для нанесения',
       ],
       ['Напечатано (Ready)', printed, 'Коды реально нанесены'],
@@ -98,52 +87,24 @@ class LabelingExporter {
         locked,
         'Запись ещё обрабатывается станцией',
       ],
-      [
-        'Загружено через приложение',
-        report.uploadedUnique,
-        'Всего кодов, выгруженных на этот терминал',
-      ],
-      [
-        'Загружено, но не напечатано',
-        notPrinted,
-        'Коды есть на терминале, но нанесения нет',
-      ],
       [],
-      ['Проверка сходимости', 'Значение'],
+      ['Всего записей за период', printed + cancelled + locked],
+      [],
       [
-        'Свободные коды минус незапечатанные',
-        report.discrepancy,
-        'Если 0 — данные сходятся. Если больше 0, часть свободных кодов '
-            'загружена не через это приложение или из другого источника. '
-            'Если меньше 0 — коды напечатаны, но остаток уже израсходован.',
+        'Примечание',
+        'Монитор не загружает коды на терминалы, поэтому проверка '
+            '«свободные минус незапечатанные» здесь не считается. '
+            'Для такой сверки используйте приложение выгрузки.',
       ],
-      if (report.unknownProduct > 0)
-        [
-          'Записей без распознанного товара',
-          report.unknownProduct,
-          'Терминал не вернул productId — такие записи не попали в отчёт '
-              'по этому товару',
-        ],
     ];
 
-    return XlsxSheet(
-      'Сводка',
-      rows,
-      columnWidths: [34, 22, 70],
-    );
+    return XlsxSheet('Сводка', rows, columnWidths: const [30, 40, 52]);
   }
 
-  // ─── Листы с кодами по статусам ─────────────────────────────────────────────
-
-  /// Лист со списком кодов в формате ЧЗ.
-  ///
-  /// [codes] — записи терминала (для напечатанных/отменённых/в обработке),
-  /// [rawOnly] — «голые» коды из нашей истории (для ненапечатанных).
   static XlsxSheet _codesSheet({
     required String title,
     required String note,
     required List<LabelingRecord> codes,
-    List<String> rawOnly = const [],
   }) {
     final rows = <List<Object?>>[
       [title],
@@ -151,8 +112,8 @@ class LabelingExporter {
       [],
       [
         '№',
-        'Код ЧЗ',
-        'Base64',
+        'Код',
+        'Код (Base64)',
         'Статус',
         'Напечатан',
         'Создан',
@@ -162,20 +123,13 @@ class LabelingExporter {
         'Годен до',
         'Вес нетто',
         'Вес брутто',
-        'Копий',
+        'Отпечатков',
         'Принтер',
       ],
     ];
 
-    final sorted = [...codes]
-      ..sort((a, b) {
-        final da = a.printedAt ?? a.createdAt ?? DateTime(1970);
-        final db = b.printedAt ?? b.createdAt ?? DateTime(1970);
-        return da.compareTo(db);
-      });
-
     var n = 0;
-    for (final r in sorted) {
+    for (final r in codes) {
       n++;
       rows.add([
         n,
@@ -192,26 +146,6 @@ class LabelingExporter {
         r.grossWeight,
         r.printedCount,
         r.printerIndex,
-      ]);
-    }
-
-    for (final raw in rawOnly) {
-      n++;
-      rows.add([
-        n,
-        raw,
-        _toBase64(raw),
-        'Загружен, не напечатан',
-        '',
-        '',
-        '',
-        '',
-        '',
-        '',
-        '',
-        '',
-        '',
-        '',
       ]);
     }
 
@@ -237,15 +171,11 @@ class LabelingExporter {
     return XlsxSheet(
       title,
       rows,
-      columnWidths: [6, 30, 44, 24, 20, 20, 20, 10, 18, 12, 11, 12, 8, 9],
-      // Первые три строки — заголовок листа и пояснение, а не шапка таблицы.
+      columnWidths: const [6, 30, 44, 24, 20, 20, 20, 10, 18, 12, 11, 12, 8, 9],
+      // Первые три строки — заголовок и пояснение, а не шапка таблицы.
       headerRow: false,
     );
   }
-
-  // ─── Утилиты ────────────────────────────────────────────────────────────────
-
-  static String _toBase64(String raw) => base64Encode(utf8.encode(raw));
 
   static String _dateTime(DateTime? value) {
     if (value == null) return '';

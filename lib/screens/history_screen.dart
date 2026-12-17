@@ -168,7 +168,7 @@ class _HistoryScreenState extends State<HistoryScreen> {
               isDense: true,
               border: OutlineInputBorder(),
               prefixIcon: Icon(Icons.search),
-              labelText: 'Поиск: товар, ID, терминал, файл, №',
+              labelText: 'Поиск: товар, ID, терминал, файл, компьютер, №',
             ),
           ),
         ),
@@ -227,9 +227,6 @@ class _HistoryScreenState extends State<HistoryScreen> {
               DropdownMenuItem(
                   value: RecordStatus.loaded, child: Text(RecordStatus.loaded)),
               DropdownMenuItem(
-                  value: RecordStatus.withdrawn,
-                  child: Text(RecordStatus.withdrawn)),
-              DropdownMenuItem(
                   value: RecordStatus.deleted,
                   child: Text(RecordStatus.deleted)),
             ],
@@ -272,6 +269,8 @@ class _HistoryScreenState extends State<HistoryScreen> {
             DataColumn(label: Text('Кодов'), numeric: true),
             DataColumn(label: Text('HTTP')),
             DataColumn(label: Text('Статус')),
+            DataColumn(label: Text('Компьютер')),
+            DataColumn(label: Text('Удалил (ПК)')),
             DataColumn(label: Text('')),
           ],
           rows: [
@@ -294,6 +293,8 @@ class _HistoryScreenState extends State<HistoryScreen> {
                   DataCell(Text('${r.codesCount}')),
                   DataCell(Text('${r.httpStatus}')),
                   DataCell(_statusBadge(r)),
+                  DataCell(Text(r.author.isEmpty ? '—' : r.author)),
+                  DataCell(Text(r.deletedBy.isEmpty ? '—' : r.deletedBy)),
                   DataCell(_rowActions(h, r)),
                 ],
               ),
@@ -305,7 +306,6 @@ class _HistoryScreenState extends State<HistoryScreen> {
 
   Widget _statusBadge(UploadRecord r) => StatusBadge(
         loaded: r.isLoaded,
-        withdrawn: r.isWithdrawn,
         text: r.status,
       );
 

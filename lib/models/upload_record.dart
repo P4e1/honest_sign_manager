@@ -1,11 +1,9 @@
+import 'code_type.dart';
+
 /// Статусы записи истории.
 class RecordStatus {
   static const loaded = 'Загружено';
   static const deleted = 'Удалён';
-
-  /// Коды сняты с терминала во временный файл (изъятие).
-  /// Запись остаётся в истории, коды можно вернуть.
-  static const withdrawn = 'Изъят';
 }
 
 /// Запись истории = одна выгрузка файла на терминал.
@@ -27,8 +25,15 @@ class UploadRecord {
   final DateTime uploadedAt;
   final DateTime? deletedAt;
 
-  /// Кто выгрузил: «пользователь@компьютер».
+  /// Кто выгрузил: имя компьютера, с которого выполнена выгрузка.
   final String author;
+
+  /// Кто удалил запись с терминала: имя компьютера.
+  final String deletedBy;
+
+  /// Тип товара, с которым коды ушли на терминал: 'FIXED' или 'WEIGHT'.
+  /// null — записи, сделанные до появления обязательного выбора типа.
+  final String? codeType;
 
   /// Запись ещё не записана на файловый сервер (лежит только в локальном кеше).
   final bool pendingRecord;
@@ -50,6 +55,8 @@ class UploadRecord {
     required this.uploadedAt,
     this.deletedAt,
     this.author = '',
+    this.deletedBy = '',
+    this.codeType,
     this.pendingRecord = false,
     this.pendingTombstone = false,
   });
@@ -59,12 +66,11 @@ class UploadRecord {
 
   bool get isLoaded => status == RecordStatus.loaded;
   bool get isDeleted => status == RecordStatus.deleted;
-  bool get isWithdrawn => status == RecordStatus.withdrawn;
-
-  /// Коды записи лежат в файле изъятия, а не на терминале.
-  bool get isOffTerminal => isWithdrawn || isDeleted;
 
   String get productLabel => '$productId — $productName';
+
+  /// Подпись типа товара для истории; пустая строка, если тип неизвестен.
+  String get codeTypeLabel => CodeType.labelOf(codeType);
 
   Map<String, Object?> toMap() => {
         if (id != null) 'id': id,
@@ -80,6 +86,8 @@ class UploadRecord {
         'uploaded_at': uploadedAt.toIso8601String(),
         'deleted_at': deletedAt?.toIso8601String(),
         'author': author,
+        'deleted_by': deletedBy,
+        'code_type': codeType,
         'pending_record': pendingRecord ? 1 : 0,
         'pending_tombstone': pendingTombstone ? 1 : 0,
       };
@@ -100,6 +108,8 @@ class UploadRecord {
             ? null
             : DateTime.parse(map['deleted_at'] as String),
         author: (map['author'] as String?) ?? '',
+        deletedBy: (map['deleted_by'] as String?) ?? '',
+        codeType: map['code_type'] as String?,
         pendingRecord: ((map['pending_record'] as int?) ?? 0) == 1,
         pendingTombstone: ((map['pending_tombstone'] as int?) ?? 0) == 1,
       );

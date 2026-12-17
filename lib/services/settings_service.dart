@@ -6,6 +6,15 @@ class SettingsService {
   static const _kRecentUrls = 'recent_terminal_urls';
   static const _kBatchSize = 'batch_size';
   static const _kStorePath = 'store_path';
+  static const _kThreshold = 'threshold';
+  static const _kConcurrency = 'concurrency';
+
+  /// Порог «пора заказывать» — из мониторинга остатков.
+  static const defaultThreshold = 200;
+
+  /// Сколько запросов одновременно отправлять одному терминалу при мониторинге.
+  /// Значение взято из замеров в test/poller_benchmark_test.dart.
+  static const defaultConcurrency = 8;
 
   static const defaultStorePath =
       r'\\192.168.2.11\obmen\Работа\HonestSignManager для весовых терминалов';
@@ -52,4 +61,13 @@ class SettingsService {
   String get storePath => _prefs.getString(_kStorePath) ?? defaultStorePath;
   Future<void> setStorePath(String value) =>
       _prefs.setString(_kStorePath, value.trim());
+
+  // ─── Мониторинг остатков ───────────────────────────────────────────────────
+
+  int get threshold => _prefs.getInt(_kThreshold) ?? defaultThreshold;
+  Future<void> setThreshold(int value) => _prefs.setInt(_kThreshold, value);
+
+  int get concurrency => _prefs.getInt(_kConcurrency) ?? defaultConcurrency;
+  Future<void> setConcurrency(int value) =>
+      _prefs.setInt(_kConcurrency, value);
 }

@@ -1,5 +1,6 @@
 import 'package:flutter/foundation.dart';
 
+import '../models/code_type.dart';
 import '../models/vault.dart';
 import '../services/database_service.dart';
 import '../services/settings_service.dart';
@@ -17,6 +18,10 @@ class VaultProvider extends ChangeNotifier {
   bool isLoading = false;
   bool isBusy = false;
   String? progressText;
+
+  /// Доля выполненного для полосы прогресса: null — длительность неизвестна, полоса
+  /// бежит. Счётчик «100 из 36223» без неё ничего не говорит о том, сколько ждать.
+  double? progressValue;
   String? error;
   String? successMessage;
 
@@ -71,6 +76,7 @@ class VaultProvider extends ChangeNotifier {
     isBusy = true;
     error = null;
     successMessage = null;
+    progressValue = null;
     progressText = 'Подготовка…';
     notifyListeners();
 
@@ -83,7 +89,7 @@ class VaultProvider extends ChangeNotifier {
           notifyListeners();
         },
         onProgress: (done, total) {
-          progressText = 'Удаление кодов: $done из $total';
+          progressValue = total <= 0 ? null : done / total;
           notifyListeners();
         },
       );
@@ -101,13 +107,19 @@ class VaultProvider extends ChangeNotifier {
     } finally {
       isBusy = false;
       progressText = null;
+      progressValue = null;
       notifyListeners();
     }
   }
 
   // ─── Возврат ────────────────────────────────────────────────────────────────
 
-  Future<VaultResult?> restore(Withdrawal withdrawal) async {
+  /// Сколько кодов изъятия без типа товара (старые файлы изъятия).
+  Future<int> untypedCount(Withdrawal withdrawal) =>
+      _service.untypedCount(withdrawal);
+
+  Future<VaultResult?> restore(Withdrawal withdrawal,
+      {CodeType? fallbackType}) async {
     isBusy = true;
     error = null;
     successMessage = null;
@@ -117,6 +129,7 @@ class VaultProvider extends ChangeNotifier {
     try {
       final result = await _service.restore(
         withdrawal: withdrawal,
+        fallbackType: fallbackType,
         onStatus: (text) {
           progressText = text;
           notifyListeners();
