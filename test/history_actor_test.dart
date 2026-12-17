@@ -101,7 +101,7 @@ void main() {
   });
 
   test('SyncService переносит компьютер удаления из надгробия', () async {
-    final storeId = '20261110-100000-aaaa';
+    const storeId = '20261110-100000-aaaa';
     await _seed(db, storeId);
 
     final storeRoot = Directory.systemTemp.createTempSync('store_actor_');
