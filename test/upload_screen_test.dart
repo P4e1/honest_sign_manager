@@ -5,6 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:provider/provider.dart';
 
 import 'package:honest_sign_manager/models/product.dart';
+import 'package:honest_sign_manager/models/terminal.dart';
 import 'package:honest_sign_manager/providers/upload_provider.dart';
 import 'package:honest_sign_manager/screens/upload_screen.dart';
 import 'package:honest_sign_manager/services/database_service.dart';
@@ -20,6 +21,9 @@ class _FakeDb extends DatabaseService {
 
   @override
   Future<void> replaceProducts(List<Product> products) async {}
+
+  @override
+  Future<List<Terminal>> getTerminals() async => const [];
 }
 
 class _FakeSettings extends SettingsService {
@@ -40,6 +44,12 @@ class _FakeSettings extends SettingsService {
 
   @override
   Future<void> addRecentUrl(String url) async {}
+
+  @override
+  int? get selectedTerminalId => null;
+
+  @override
+  Future<void> setSelectedTerminalId(int? id) async {}
 }
 
 /// Отдаёт несколько кадров вручную.

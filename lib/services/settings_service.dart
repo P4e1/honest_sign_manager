@@ -1,13 +1,16 @@
+import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 /// Локальные настройки приложения.
-class SettingsService {
+class SettingsService extends ChangeNotifier {
   static const _kToken = 'token';
   static const _kRecentUrls = 'recent_terminal_urls';
   static const _kBatchSize = 'batch_size';
   static const _kStorePath = 'store_path';
   static const _kThreshold = 'threshold';
   static const _kConcurrency = 'concurrency';
+  static const _kAdminMode = 'admin_mode';
+  static const _kSelectedTerminal = 'selected_terminal_id';
 
   /// Порог «пора заказывать» — из мониторинга остатков.
   static const defaultThreshold = 200;
@@ -70,4 +73,27 @@ class SettingsService {
   int get concurrency => _prefs.getInt(_kConcurrency) ?? defaultConcurrency;
   Future<void> setConcurrency(int value) =>
       _prefs.setInt(_kConcurrency, value);
+
+  // ─── Режим администратора ─────────────────────────────────────────────────────
+
+  /// Включает редактирование критичных настроек: токен, справочник товаров,
+  /// путь к файловому серверу, размер пачки, порог мониторинга и терминалы.
+  bool get adminMode => _prefs.getBool(_kAdminMode) ?? false;
+
+  Future<void> setAdminMode(bool value) async {
+    await _prefs.setBool(_kAdminMode, value);
+    notifyListeners();
+  }
+
+  // ─── Выбранный терминал на вкладке «Выгрузка» ─────────────────────────────────────
+
+  int? get selectedTerminalId => _prefs.getInt(_kSelectedTerminal);
+
+  Future<void> setSelectedTerminalId(int? id) async {
+    if (id == null) {
+      await _prefs.remove(_kSelectedTerminal);
+    } else {
+      await _prefs.setInt(_kSelectedTerminal, id);
+    }
+  }
 }

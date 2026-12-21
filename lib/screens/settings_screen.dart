@@ -49,6 +49,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
   }
 
   Future<void> _saveToken() async {
+    if (!_requireAdmin()) return;
     final token = _tokenCtrl.text.trim();
     if (token.isEmpty) {
       showSnack(context, 'Токен не может быть пустым', error: true);
@@ -59,6 +60,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
   }
 
   Future<void> _saveBatch() async {
+    if (!_requireAdmin()) return;
     final n = int.tryParse(_batchCtrl.text.trim());
     if (n == null || n < 1 || n > 100000) {
       showSnack(context, 'Размер пачки — число от 1 до 100000', error: true);
@@ -69,6 +71,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
   }
 
   Future<void> _importProducts() async {
+    if (!_requireAdmin()) return;
     final picked = await FilePicker.platform.pickFiles(
       dialogTitle: 'Справочник товаров (ID, наименование)',
       type: FileType.custom,
@@ -112,6 +115,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
   }
 
   Future<void> _saveStorePath() async {
+    if (!_requireAdmin()) return;
     final path = _storeCtrl.text.trim();
     if (path.isEmpty) {
       showSnack(context, 'Путь не может быть пустым', error: true);
@@ -122,6 +126,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
   }
 
   Future<void> _checkStoreAccess() async {
+    if (!_requireAdmin()) return;
     setState(() {
       _checkingStore = true;
       _storeCheckResult = null;
@@ -146,20 +151,121 @@ class _SettingsScreenState extends State<SettingsScreen> {
     }
   }
 
-  Widget _card(String title, List<Widget> children) => Card(
-        margin: const EdgeInsets.only(bottom: 16),
-        child: Padding(
-          padding: const EdgeInsets.all(16),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(title, style: Theme.of(context).textTheme.titleMedium),
-              const SizedBox(height: 12),
-              ...children,
-            ],
+  /// Действия с критичными настройками — только в режиме администратора.
+  bool _requireAdmin() {
+    if (_settings.adminMode) return true;
+    showSnack(context, 'Доступно только в режиме администратора', error: true);
+    return false;
+  }
+
+  Future<void> _onAdminModeChanged(bool value) async {
+    if (value) {
+      final ok = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          icon: const Icon(Icons.admin_panel_settings_outlined, size: 36),
+          title: const Text('Включить режим администратора?'),
+          content: const Text(
+            'В нём становятся доступны: токен авторизации, импорт справочника товаров, '
+            'путь к файловому серверу, размер пачки, порог и производительность '
+            'мониторинга, а также добавление, изменение и удаление терминалов.\n\n'
+            'Не включайте его на рабочем месте менеджера без необходимости.',
           ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('Отмена'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              child: const Text('Включить'),
+            ),
+          ],
         ),
       );
+      if (ok != true || !mounted) return;
+    }
+    await _settings.setAdminMode(value);
+    if (mounted) setState(() {});
+    if (mounted) {
+      showSnack(context,
+          value ? 'Режим администратора включён' : 'Режим администратора выключен');
+    }
+  }
+
+  Widget _card(String title, List<Widget> children) =>
+      _cardImpl(title, children);
+
+  Widget _adminCard(String title, List<Widget> children) =>
+      _cardImpl(title, children, adminOnly: true);
+
+  Widget _cardImpl(String title, List<Widget> children,
+      {bool adminOnly = false}) {
+    final isAdmin = context.watch<SettingsService>().adminMode;
+    final locked = adminOnly && !isAdmin;
+    final body = Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: children,
+    );
+    return Card(
+      margin: const EdgeInsets.only(bottom: 16),
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Expanded(
+                  child: Text(title,
+                      style: Theme.of(context).textTheme.titleMedium),
+                ),
+                if (adminOnly)
+                  Tooltip(
+                    message:
+                        'Изменять эти настройки может только администратор',
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 8, vertical: 3),
+                      decoration: BoxDecoration(
+                        color: (isAdmin
+                                ? Colors.green
+                                : Theme.of(context).colorScheme.outline)
+                            .withAlpha(25),
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(isAdmin ? Icons.lock_open : Icons.lock_outline,
+                              size: 14),
+                          const SizedBox(width: 4),
+                          const Text('только администратор',
+                              style: TextStyle(fontSize: 11)),
+                        ],
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+            if (locked) ...[
+              const SizedBox(height: 8),
+              const Text(
+                'Доступно только в режиме администратора — включите галочку '
+                '«Включить режим администратора».',
+                style: TextStyle(color: Colors.orange, fontSize: 12.5),
+              ),
+            ],
+            const SizedBox(height: 12),
+            if (locked)
+              Opacity(opacity: 0.55, child: IgnorePointer(child: body))
+            else
+              body,
+          ],
+        ),
+      ),
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -171,7 +277,21 @@ class _SettingsScreenState extends State<SettingsScreen> {
       children: [
         Text('Настройки', style: Theme.of(context).textTheme.headlineSmall),
         const SizedBox(height: 16),
-        _card('Авторизация (Bearer-токен, общий для всех терминалов)', [
+        _card('Режим администратора', [
+          CheckboxListTile(
+            contentPadding: EdgeInsets.zero,
+            controlAffinity: ListTileControlAffinity.leading,
+            value: context.watch<SettingsService>().adminMode,
+            onChanged: (v) => _onAdminModeChanged(v ?? false),
+            title: const Text('Включить режим администратора'),
+            subtitle: const Text(
+                'Разрешает менять токен, справочник товаров, путь к файловому серверу, '
+                'размер пачки, порог и производительность мониторинга, а также '
+                'список терминалов.'),
+          ),
+        ]),
+        const SizedBox(height: 0),
+        _adminCard('Авторизация (Bearer-токен, общий для всех терминалов)', [
           TextField(
             controller: _tokenCtrl,
             obscureText: !_tokenVisible,
@@ -195,7 +315,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
             label: const Text('Сохранить токен'),
           ),
         ]),
-        _card('Справочник товаров', [
+        _adminCard('Справочник товаров', [
           Text('Сейчас в справочнике: $productsCount'),
           const SizedBox(height: 4),
           const Text(
@@ -218,7 +338,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
             ResultBanner(success: _importOk, message: _importResult!),
           ],
         ]),
-        _card('Выгрузка', [
+        _adminCard('Выгрузка', [
           SizedBox(
             width: 320,
             child: TextField(
@@ -238,19 +358,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
             icon: const Icon(Icons.save),
             label: const Text('Сохранить'),
           ),
-          const SizedBox(height: 12),
-          OutlinedButton.icon(
-            onPressed: () async {
-              await _settings.clearRecentUrls();
-              if (!context.mounted) return;
-              await context.read<UploadProvider>().init();
-              if (context.mounted) showSnack(context, 'Список адресов очищен');
-            },
-            icon: const Icon(Icons.history_toggle_off),
-            label: const Text('Очистить список последних адресов'),
-          ),
         ]),
-        _card('Файловый сервер (общая история)', [
+        _adminCard('Файловый сервер (общая история)', [
           const Text(
             'Путь к сетевой папке. Все пользователи должны иметь право на чтение и запись.',
             style: TextStyle(color: Colors.grey),
@@ -291,7 +400,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
             ResultBanner(success: _storeCheckOk, message: _storeCheckResult!),
           ],
         ]),
-        _card('Мониторинг: порог «пора заказывать»', [
+        _adminCard('Мониторинг: порог «пора заказывать»', [
           const Text(
             'Остатки ниже этого числа подсвечиваются красным, '
             'а в отчёте помечаются отдельно.',
@@ -308,7 +417,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
               ),
               onChanged: (value) {
                 final parsed = int.tryParse(value);
-                if (parsed != null && parsed >= 0) {
+                if (parsed != null && parsed >= 0 && _settings.adminMode) {
                   _settings.setThreshold(parsed);
                   context.read<MonitorProvider>().setFilterValue(parsed);
                 }
@@ -316,7 +425,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
             ),
           ),
         ]),
-        _card('Мониторинг: производительность', [
+        _adminCard('Мониторинг: производительность', [
           const Text(
             'Сколько запросов к одному терминалу отправлять одновременно. '
             'По замерам 8 дают ускорение в 5 раз; больше — терминал не успевает.',
@@ -333,7 +442,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
               ),
               onChanged: (value) {
                 final parsed = int.tryParse(value);
-                if (parsed != null && parsed >= 1 && parsed <= 32) {
+                if (parsed != null &&
+                    parsed >= 1 &&
+                    parsed <= 32 &&
+                    _settings.adminMode) {
                   _settings.setConcurrency(parsed);
                 }
               },

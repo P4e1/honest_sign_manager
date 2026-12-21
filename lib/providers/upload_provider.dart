@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
@@ -5,6 +6,7 @@ import 'package:flutter/foundation.dart';
 import '../models/code_type.dart';
 import '../models/marking_code.dart';
 import '../models/product.dart';
+import '../models/terminal.dart';
 import '../models/upload_record.dart';
 import '../services/code_processor.dart';
 import '../services/database_service.dart';
@@ -53,8 +55,10 @@ class UploadProvider extends ChangeNotifier {
   CodeParseResult? parsed;
   bool isReadingFile = false;
 
-  String terminalUrl = '';
-  List<String> recentUrls = [];
+  /// Терминалы из вкладки «Терминалы»: выбор идёт по наименованию, а адрес
+  /// хранится внутри выбранного терминала.
+  List<Terminal> terminals = [];
+  Terminal? selectedTerminal;
 
   List<Product> products = [];
   bool showHiddenProducts = false;
@@ -77,7 +81,11 @@ class UploadProvider extends ChangeNotifier {
 
   List<String> get codes => parsed?.codes ?? const [];
 
-  TerminalAddress? get terminal => TerminalAddress.tryParse(terminalUrl);
+  TerminalAddress? get terminal => selectedTerminal == null
+      ? null
+      : TerminalAddress.tryParse(selectedTerminal!.url);
+
+  bool get hasToken => _settings.token.isNotEmpty;
 
   List<Product> get visibleProducts => showHiddenProducts
       ? products
@@ -93,9 +101,25 @@ class UploadProvider extends ChangeNotifier {
   // ------------------------------ загрузка данных ------------------------------
 
   Future<void> init() async {
-    recentUrls = _settings.recentUrls;
-    if (recentUrls.isNotEmpty) terminalUrl = recentUrls.first;
+    await reloadTerminals();
     await reloadProducts();
+  }
+
+  /// Перечитывает список терминалов. Выбор сбрасывается, если терминал
+  /// удалили — чтобы коды не ушли не на тот терминал.
+  Future<void> reloadTerminals() async {
+    final list = await _db.getTerminals();
+    terminals = list;
+
+    Terminal? found;
+    final savedId = _settings.selectedTerminalId;
+    if (savedId != null) {
+      for (final t in list) {
+        if (t.dbId == savedId) found = t;
+      }
+    }
+    selectedTerminal = found;
+    notifyListeners();
   }
 
   Future<void> reloadProducts() async {
@@ -108,9 +132,11 @@ class UploadProvider extends ChangeNotifier {
 
   // ------------------------------ ввод пользователя ------------------------------
 
-  void setTerminalUrl(String value) {
-    if (value == terminalUrl) return;
-    terminalUrl = value;
+  /// Выбор терминала по наименованию из зарегистрированного списка.
+  void setSelectedTerminal(Terminal? terminal) {
+    if (terminal?.dbId == selectedTerminal?.dbId) return;
+    selectedTerminal = terminal;
+    unawaited(_settings.setSelectedTerminalId(terminal?.dbId));
     notifyListeners();
   }
 
@@ -334,8 +360,6 @@ class UploadProvider extends ChangeNotifier {
         codeType: type.apiValue,
       );
       recordId = await _db.saveUpload(record, accepted);
-      await _settings.addRecentUrl(terminalUrl.trim());
-      recentUrls = _settings.recentUrls;
 
       // Пытаемся сразу записать на файловый сервер.
       final storePath = _settings.storePath;

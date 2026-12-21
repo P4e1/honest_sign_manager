@@ -5,11 +5,11 @@ import 'package:provider/provider.dart';
 
 import '../models/code_type.dart';
 import '../models/product.dart';
+import '../models/terminal.dart';
 import '../providers/history_provider.dart';
 import '../providers/upload_provider.dart';
 import '../services/code_processor.dart';
 import '../services/terminal_api.dart';
-import '../utils/terminal_address.dart';
 import 'widgets.dart';
 
 class UploadScreen extends StatefulWidget {
@@ -56,6 +56,15 @@ class _UploadScreenState extends State<UploadScreen> {
 
   Future<void> _upload() async {
     final provider = context.read<UploadProvider>();
+
+    if (!provider.hasToken) {
+      showSnack(
+        context,
+        'Не задан токен авторизации — обратитесь к администратору',
+        error: true,
+      );
+      return;
+    }
 
     // Сверка товара из файла с выбранным — последний шанс заметить ошибку.
     final mismatch = provider.checkSelectedProductAgainstFile;
@@ -115,6 +124,54 @@ class _UploadScreenState extends State<UploadScreen> {
       exclude = dup.codes;
     }
 
+    // Защита от дурака: перед отправкой показываем, куда и что уйдёт.
+    final terminal = provider.selectedTerminal;
+    if (terminal == null) {
+      showSnack(context, 'Сначала выберите терминал', error: true);
+      return;
+    }
+    final toSend = provider.codes.length - exclude.length;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        icon: const Icon(Icons.send_outlined, color: Colors.indigo, size: 32),
+        title: Text('Выгрузить $toSend кодов?'),
+        content: SizedBox(
+          width: 500,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              _confirmRow('Терминал', '${terminal.name}  (${terminal.url})'),
+              _confirmRow('Товар', provider.selectedProduct?.label ?? '—'),
+              _confirmRow('Тип товара', provider.codeType?.label ?? '—'),
+              _confirmRow('Кодов к отправке', '$toSend'),
+              if (exclude.isNotEmpty)
+                _confirmRow('Пропущено дублей', '${exclude.length}'),
+              const SizedBox(height: 12),
+              const Text(
+                'Проверьте терминал и товар: коды уйдут на выбранный терминал. '
+                'Отменить выгрузку после отправки нельзя.',
+                style: TextStyle(color: Colors.red),
+              ),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Отмена'),
+          ),
+          FilledButton.icon(
+            onPressed: () => Navigator.pop(ctx, true),
+            icon: const Icon(Icons.send, size: 18),
+            label: const Text('Выгрузить'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+
     final outcome = await provider.upload(exclude: exclude);
     if (!mounted) return;
     if (outcome.success) context.read<HistoryProvider>().load();
@@ -152,10 +209,10 @@ class _UploadScreenState extends State<UploadScreen> {
                 : 'Выгрузить коды (${p.codes.length})'),
           ),
         ),
-        if (!p.isUploading && p.codeType == null) ...[
+        if (!p.isUploading && _missingReason(p) != null) ...[
           const SizedBox(height: 8),
           Text(
-            'Выберите тип товара — без него кнопка «Выгрузить» неактивна.',
+            _missingReason(p)!,
             style: TextStyle(color: Theme.of(context).colorScheme.error),
           ),
         ],
@@ -170,6 +227,35 @@ class _UploadScreenState extends State<UploadScreen> {
       ],
     );
   }
+
+  /// Чего не хватает для кнопки «Выгрузить» — короткая подсказка.
+  String? _missingReason(UploadProvider p) {
+    if (!p.hasToken) {
+      return 'Не задан токен авторизации — обратитесь к администратору.';
+    }
+    if (p.codes.isEmpty) return 'Добавьте файл с кодами (.xlsx, столбец B).';
+    if (p.selectedTerminal == null) return 'Выберите терминал из списка.';
+    if (p.selectedProduct == null) return 'Выберите товар из справочника.';
+    if (p.codeType == null) {
+      return 'Выберите тип товара — без него кнопка «Выгрузить» неактивна.';
+    }
+    return null;
+  }
+
+  Widget _confirmRow(String label, String value) => Padding(
+        padding: const EdgeInsets.symmetric(vertical: 2),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            SizedBox(
+              width: 150,
+              child: Text(label,
+                  style: const TextStyle(fontWeight: FontWeight.w600)),
+            ),
+            Expanded(child: Text(value)),
+          ],
+        ),
+      );
 
   Widget _section(String title, Widget child) => Card(
         margin: const EdgeInsets.only(bottom: 16),
@@ -392,7 +478,8 @@ class _ProductFromFileBadge extends StatelessWidget {
   }
 }
 
-/// Адрес терминала: ручной ввод + выпадающий список последних адресов.
+/// Выбор терминала по наименованию из списка, зарегистрированного на вкладке
+/// «Терминалы». Адрес вводить вручную не нужно — он берётся из терминала.
 class _TerminalField extends StatefulWidget {
   final UploadProvider provider;
   const _TerminalField({required this.provider});
@@ -402,30 +489,13 @@ class _TerminalField extends StatefulWidget {
 }
 
 class _TerminalFieldState extends State<_TerminalField> {
-  late final TextEditingController _ctrl =
-      TextEditingController(text: widget.provider.terminalUrl);
-
-  @override
-  void dispose() {
-    _ctrl.dispose();
-    super.dispose();
-  }
-
   bool _checking = false;
   String? _checkMessage;
   bool _checkOk = false;
 
-  void _set(String value) {
-    _ctrl.text = value;
-    _onChanged(value);
-  }
-
-  void _onChanged(String value) {
-    if (_checkMessage != null) setState(() => _checkMessage = null);
-    widget.provider.setTerminalUrl(value);
-  }
-
-  Future<void> _check(TerminalAddress terminal) async {
+  Future<void> _check() async {
+    final terminal = widget.provider.terminal;
+    if (terminal == null) return;
     setState(() {
       _checking = true;
       _checkMessage = null;
@@ -445,45 +515,75 @@ class _TerminalFieldState extends State<_TerminalField> {
   @override
   Widget build(BuildContext context) {
     final p = widget.provider;
-    final parsed = TerminalAddress.tryParse(p.terminalUrl);
-    final showError = p.terminalUrl.trim().isNotEmpty && parsed == null;
-
-    final field = TextField(
-      controller: _ctrl,
-      enabled: !p.isUploading,
-      onChanged: _onChanged,
-      decoration: InputDecoration(
-        border: const OutlineInputBorder(),
-        labelText: 'Адрес терминала',
-        hintText: 'http://192.168.1.82:4001/api',
-        prefixIcon: const Icon(Icons.router),
-        helperText: parsed == null ? null : 'Терминал: ${parsed.key}',
-        errorText: showError ? 'Некорректный адрес' : null,
-        suffixIcon: PopupMenuButton<String>(
-          tooltip: 'Последние адреса',
-          icon: const Icon(Icons.arrow_drop_down),
-          enabled: p.recentUrls.isNotEmpty && !p.isUploading,
-          onSelected: _set,
-          itemBuilder: (_) => [
-            for (final url in p.recentUrls)
-              PopupMenuItem(value: url, child: Text(url)),
-          ],
-        ),
-      ),
-    );
-
     final scheme = Theme.of(context).colorScheme;
+
+    if (p.terminals.isEmpty) {
+      return Container(
+        width: double.infinity,
+        padding: const EdgeInsets.all(12),
+        decoration: BoxDecoration(
+          color: Colors.orange.withAlpha(20),
+          border: Border.all(color: Colors.orange.withAlpha(120)),
+          borderRadius: BorderRadius.circular(8),
+        ),
+        child: const Text(
+          'Терминалы не зарегистрированы. Откройте вкладку «Терминалы» и добавьте терминал — '
+          'после этого он появится здесь для выбора по наименованию.',
+          style: TextStyle(color: Colors.deepOrange),
+        ),
+      );
+    }
+
+    final selected = p.selectedTerminal;
+    final selectedValid =
+        selected != null && p.terminals.any((t) => t.dbId == selected.dbId);
+
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        field,
+        DropdownButtonFormField<int>(
+          // ignore: deprecated_member_use
+          value: selectedValid ? selected.dbId : null,
+          isExpanded: true,
+          decoration: InputDecoration(
+            border: const OutlineInputBorder(),
+            labelText: 'Терминал',
+            prefixIcon: const Icon(Icons.router),
+            helperText: selectedValid
+                ? 'Адрес: ${selected.url}'
+                : 'Выберите терминал из списка — адрес вводить вручную не нужно',
+          ),
+          hint: const Text('— выберите терминал —'),
+          items: [
+            for (final t in p.terminals)
+              DropdownMenuItem(
+                value: t.dbId,
+                child: Text(
+                  t.isEnabled ? t.name : '${t.name} (отключён)',
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
+          ],
+          onChanged: p.isUploading
+              ? null
+              : (id) {
+                  if (_checkMessage != null) {
+                    setState(() => _checkMessage = null);
+                  }
+                  Terminal? picked;
+                  for (final t in p.terminals) {
+                    if (t.dbId == id) picked = t;
+                  }
+                  p.setSelectedTerminal(picked);
+                },
+        ),
         const SizedBox(height: 8),
         Row(
           children: [
             OutlinedButton.icon(
-              onPressed: parsed == null || _checking || p.isUploading
+              onPressed: !selectedValid || _checking || p.isUploading
                   ? null
-                  : () => _check(parsed),
+                  : _check,
               icon: _checking
                   ? const SizedBox(
                       width: 16,

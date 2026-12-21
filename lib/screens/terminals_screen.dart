@@ -4,6 +4,8 @@ import 'package:provider/provider.dart';
 import '../models/terminal.dart';
 import '../providers/monitor_provider.dart' show MonitorProvider;
 import '../providers/monitor_provider.dart';
+import '../providers/upload_provider.dart';
+import '../services/settings_service.dart';
 import 'terminal_dialog.dart';
 import 'widgets.dart';
 
@@ -12,6 +14,11 @@ class TerminalsScreen extends StatelessWidget {
   const TerminalsScreen({super.key});
 
   Future<void> _add(BuildContext context) async {
+    if (!context.read<SettingsService>().adminMode) {
+      showSnack(context, 'Добавлять терминалы может только администратор',
+          error: true);
+      return;
+    }
     final provider = context.read<MonitorProvider>();
     final result = await showDialog<TerminalForm>(
       context: context,
@@ -20,12 +27,20 @@ class TerminalsScreen extends StatelessWidget {
     if (result == null) return;
 
     final error = await provider.addTerminal(result.name, result.url);
-    if (error != null && context.mounted) {
+    if (!context.mounted) return;
+    if (error != null) {
       showSnack(context, error, error: true);
+    } else {
+      await context.read<UploadProvider>().reloadTerminals();
     }
   }
 
   Future<void> _edit(BuildContext context, Terminal terminal) async {
+    if (!context.read<SettingsService>().adminMode) {
+      showSnack(context, 'Изменять терминалы может только администратор',
+          error: true);
+      return;
+    }
     final provider = context.read<MonitorProvider>();
     final result = await showDialog<TerminalForm>(
       context: context,
@@ -36,9 +51,17 @@ class TerminalsScreen extends StatelessWidget {
     await provider.updateTerminal(
       terminal.copyWith(name: result.name, url: result.url),
     );
+    if (context.mounted) {
+      await context.read<UploadProvider>().reloadTerminals();
+    }
   }
 
   Future<void> _delete(BuildContext context, Terminal terminal) async {
+    if (!context.read<SettingsService>().adminMode) {
+      showSnack(context, 'Удалять терминалы может только администратор',
+          error: true);
+      return;
+    }
     final provider = context.read<MonitorProvider>();
     final confirmed = await showDialog<bool>(
       context: context,
@@ -59,12 +82,18 @@ class TerminalsScreen extends StatelessWidget {
         ],
       ),
     );
-    if (confirmed == true) await provider.deleteTerminal(terminal);
+    if (confirmed == true) {
+      await provider.deleteTerminal(terminal);
+      if (context.mounted) {
+        await context.read<UploadProvider>().reloadTerminals();
+      }
+    }
   }
 
   @override
   Widget build(BuildContext context) {
     final p = context.watch<MonitorProvider>();
+    final admin = context.watch<SettingsService>().adminMode;
 
     return Padding(
       padding: const EdgeInsets.all(16),
@@ -80,12 +109,30 @@ class TerminalsScreen extends StatelessWidget {
                 ),
               ),
               FilledButton.icon(
-                onPressed: () => _add(context),
+                onPressed: admin ? () => _add(context) : null,
                 icon: const Icon(Icons.add),
                 label: const Text('Добавить терминал'),
               ),
             ],
           ),
+          if (!admin) ...[
+            const SizedBox(height: 8),
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.all(10),
+              decoration: BoxDecoration(
+                color: Colors.orange.withAlpha(20),
+                border: Border.all(color: Colors.orange.withAlpha(120)),
+                borderRadius: BorderRadius.circular(8),
+              ),
+              child: const Text(
+                'Список терминалов меняет только администратор. Чтобы добавить, '
+                'изменить или удалить терминал, включите «Режим администратора» '
+                'на вкладке «Настройки».',
+                style: TextStyle(color: Colors.deepOrange, fontSize: 12.5),
+              ),
+            ),
+          ],
           const SizedBox(height: 16),
           if (p.terminals.isEmpty)
             Expanded(
@@ -153,19 +200,22 @@ class TerminalsScreen extends StatelessWidget {
                         const SizedBox(width: 8),
                         Switch(
                           value: terminal.isEnabled,
-                          onChanged: (value) => p.updateTerminal(
-                            terminal.copyWith(isEnabled: value),
-                          ),
+                          onChanged: admin
+                              ? (value) => p.updateTerminal(
+                                    terminal.copyWith(isEnabled: value),
+                                  )
+                              : null,
                         ),
                         IconButton(
                           icon: const Icon(Icons.edit_outlined),
                           tooltip: 'Изменить',
-                          onPressed: () => _edit(context, terminal),
+                          onPressed: admin ? () => _edit(context, terminal) : null,
                         ),
                         IconButton(
                           icon: const Icon(Icons.delete_outline),
                           tooltip: 'Удалить',
-                          onPressed: () => _delete(context, terminal),
+                          onPressed:
+                              admin ? () => _delete(context, terminal) : null,
                         ),
                       ],
                     ),

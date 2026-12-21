@@ -21,7 +21,7 @@ Future<void> main() async {
     MultiProvider(
       providers: [
         Provider<DatabaseService>.value(value: db),
-        Provider<SettingsService>.value(value: settings),
+        ChangeNotifierProvider<SettingsService>.value(value: settings),
         ChangeNotifierProvider(create: (_) => UploadProvider(db, settings)..init()),
         ChangeNotifierProvider(create: (_) => HistoryProvider(db, settings)..load()),
         ChangeNotifierProvider(create: (_) => MonitorProvider(db, settings)..init()),

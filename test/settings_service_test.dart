@@ -32,6 +32,31 @@ void main() {
     expect(again.concurrency, 4);
   });
 
+  test('режим администратора по умолчанию выключен и сохраняется', () async {
+    final settings = SettingsService();
+    await settings.init();
+    expect(settings.adminMode, isFalse);
+
+    await settings.setAdminMode(true);
+    final again = SettingsService();
+    await again.init();
+    expect(again.adminMode, isTrue);
+  });
+
+  test('выбранный терминал выгрузки сохраняется', () async {
+    final settings = SettingsService();
+    await settings.init();
+    expect(settings.selectedTerminalId, isNull);
+
+    await settings.setSelectedTerminalId(5);
+    final again = SettingsService();
+    await again.init();
+    expect(again.selectedTerminalId, 5);
+
+    await again.setSelectedTerminalId(null);
+    expect(again.selectedTerminalId, isNull);
+  });
+
   test('существующие настройки выгрузки не сломаны', () async {
     SharedPreferences.setMockInitialValues({});
     final settings = SettingsService();

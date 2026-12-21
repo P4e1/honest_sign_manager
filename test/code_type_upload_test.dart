@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:honest_sign_manager/models/code_type.dart';
 import 'package:honest_sign_manager/models/product.dart';
+import 'package:honest_sign_manager/models/terminal.dart';
 import 'package:honest_sign_manager/providers/upload_provider.dart';
 import 'package:honest_sign_manager/services/database_service.dart';
 import 'package:honest_sign_manager/services/settings_service.dart';
@@ -27,6 +28,12 @@ class _FakeSettings extends SettingsService {
   String get storePath => '';
   @override
   int get batchSize => 1000;
+
+  @override
+  int? get selectedTerminalId => null;
+
+  @override
+  Future<void> setSelectedTerminalId(int? id) async {}
 }
 
 void main() {
@@ -82,7 +89,10 @@ void main() {
   test('«Выгрузить» недоступна, пока не выбран тип товара', () async {
     final p = UploadProvider(_FakeDb(), _FakeSettings());
     await p.reloadProducts();
-    p.setTerminalUrl('http://127.0.0.1:1/api');
+    p.terminals = const [
+      Terminal(dbId: 1, name: 'Тестовый терминал', url: 'http://127.0.0.1:1/api'),
+    ];
+    p.setSelectedTerminal(p.terminals.first);
     p.setProduct(p.products.first);
     await p.loadFile('test/fixtures/kolbaski.xlsx', 'kolbaski.xlsx');
 

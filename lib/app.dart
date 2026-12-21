@@ -4,6 +4,7 @@ import 'package:provider/provider.dart';
 
 import 'providers/history_provider.dart';
 import 'providers/monitor_provider.dart';
+import 'providers/upload_provider.dart';
 import 'screens/history_screen.dart';
 import 'screens/monitoring_screen.dart';
 import 'screens/settings_screen.dart';
@@ -47,6 +48,7 @@ class _HomeShellState extends State<HomeShell> {
 
   void _select(int index) {
     setState(() => _index = index);
+    if (index == 0) context.read<UploadProvider>().reloadTerminals();
     if (index == 1) context.read<HistoryProvider>().load();
     if (index == 2) context.read<MonitorProvider>().init();
     if (index == 3) context.read<MonitorProvider>().reloadTerminals();

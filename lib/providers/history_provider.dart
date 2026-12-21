@@ -19,7 +19,14 @@ class HistoryProvider extends ChangeNotifier {
 
   List<UploadRecord> _all = [];
   bool isLoading = false;
-  int? deletingId;
+  final Set<int> deletingIds = <int>{};
+
+  bool get isDeleting => deletingIds.isNotEmpty;
+
+  /// Наименования терминалов (IP:порт → имя из вкладки «Терминалы»).
+  Map<String, String> _terminalNames = {};
+
+  String terminalLabel(String key) => _terminalNames[key] ?? key;
 
   /// Результат последней синхронизации.
   SyncResult? lastSync;
@@ -72,6 +79,7 @@ class HistoryProvider extends ChangeNotifier {
           r.productId.toString(),
           r.terminalKey,
           r.terminalUrl,
+          _terminalNames[r.terminalKey] ?? '',
           r.fileName,
           r.author,
           r.deletedBy,
@@ -109,6 +117,7 @@ class HistoryProvider extends ChangeNotifier {
     try {
       await _sync();
       _all = await _db.getRecords();
+      await _loadTerminalNames();
     } finally {
       isLoading = false;
       notifyListeners();
@@ -118,7 +127,17 @@ class HistoryProvider extends ChangeNotifier {
   /// Только обновить из локального кеша, без обращения к шаре.
   Future<void> reload() async {
     _all = await _db.getRecords();
+    await _loadTerminalNames();
     notifyListeners();
+  }
+
+  Future<void> _loadTerminalNames() async {
+    try {
+      final terminals = await _db.getTerminals();
+      _terminalNames = {for (final t in terminals) t.key: t.name};
+    } catch (_) {
+      // Список терминалов недоступен — в интерфейсе останется ключ IP:порт.
+    }
   }
 
   Future<void> _sync() async {
@@ -137,10 +156,34 @@ class HistoryProvider extends ChangeNotifier {
   // ─── Удаление с терминала ────────────────────────────────────────────────────
 
   /// Возвращает текст ошибки или null при успехе.
-  Future<String?> deleteFromTerminal(UploadRecord record) async {
+  Future<String?> deleteFromTerminal(UploadRecord record) =>
+      _deleteRecordCodes(record);
+
+  /// Удаляет коды всех выбранных записей с их терминалов.
+  /// Возвращает текст ошибки или null, если удалось всё.
+  Future<String?> deleteCodesOfRecords(List<UploadRecord> records) async {
+    final loaded = records
+        .where((r) => r.isLoaded && r.id != null)
+        .toList();
+    if (records.isEmpty) return 'Не выбрано ни одной записи';
+    if (loaded.isEmpty) {
+      return 'Среди выбранных нет записей со статусом «${RecordStatus.loaded}»';
+    }
+
+    final failures = <String>[];
+    for (final record in loaded) {
+      final error = await _deleteRecordCodes(record);
+      if (error != null) failures.add('№${record.id} — $error');
+    }
+    if (failures.isEmpty) return null;
+    return 'Не удалось удалить коды (${failures.length}):\n${failures.join('\n')}';
+  }
+
+  Future<String?> _deleteRecordCodes(UploadRecord record) async {
+    if (record.id == null) return 'Запись ещё не сохранена';
     final token = _settings.token;
     if (token.isEmpty) {
-      return 'Не задан токен авторизации (вкладка «Настройки»)';
+      return 'Не задан токен авторизации (вкладка «Настройки»). Обратитесь к администратору';
     }
 
     final terminal = TerminalAddress.tryParse(record.terminalUrl);
@@ -148,7 +191,7 @@ class HistoryProvider extends ChangeNotifier {
       return 'Некорректный адрес терминала в записи';
     }
 
-    deletingId = record.id;
+    deletingIds.add(record.id!);
     notifyListeners();
 
     try {
@@ -171,68 +214,13 @@ class HistoryProvider extends ChangeNotifier {
       await _db.markRecordDeleted(record.id!,
           pendingTombstone: true, deletedBy: machine);
 
-      // Пробуем сразу досдать надгробие на шару.
+      // Пробуем сразу дослать надгробие на шару.
       await _writeTombstone(record.storeId, machine);
 
       _all = await _db.getRecords();
       return null;
     } finally {
-      deletingId = null;
-      notifyListeners();
-    }
-  }
-
-  /// Удаляет выбранные коды записи (например, выделенные Shift) с терминала.
-  /// Возвращает текст ошибки или null при успехе.
-  Future<String?> deleteSelectedCodes(
-      UploadRecord record, List<MarkingCode> selected) async {
-    if (selected.isEmpty) return 'Не выбрано ни одного кода';
-
-    final token = _settings.token;
-    if (token.isEmpty) {
-      return 'Не задан токен авторизации (вкладка «Настройки»)';
-    }
-
-    final terminal = TerminalAddress.tryParse(record.terminalUrl);
-    if (terminal == null) {
-      return 'Некорректный адрес терминала в записи';
-    }
-
-    deletingId = record.id;
-    notifyListeners();
-
-    try {
-      final res = await TerminalApi(token).deleteCodes(
-        terminal: terminal,
-        base64Codes: selected.map((c) => c.base64).toList(),
-      );
-
-      if (!res.ok) {
-        return res.statusCode == null
-            ? res.error
-            : 'Ошибка ${res.statusCode}: ${res.error}';
-      }
-
-      final all = await _db.getCodes(record.id!);
-      final ids = selected.map((c) => c.id).whereType<int>().toSet();
-      final remaining = all.length - all.where((c) => ids.contains(c.id)).length;
-      final machine = Platform.localHostname;
-
-      if (remaining <= 0) {
-        // Удалены все коды — запись целиком становится удалённой.
-        await _db.markRecordDeleted(record.id!,
-            pendingTombstone: true, deletedBy: machine);
-        await _writeTombstone(record.storeId, machine);
-      } else {
-        // Частичное удаление: убираем только выбранные коды и правим счётчик.
-        await _db.deleteCodesByIds(ids.toList());
-        await _db.updateRecordCodesCount(record.id!, remaining);
-      }
-
-      _all = await _db.getRecords();
-      return null;
-    } finally {
-      deletingId = null;
+      deletingIds.remove(record.id!);
       notifyListeners();
     }
   }
