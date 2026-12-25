@@ -3,6 +3,7 @@ import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
+import '../models/code_position.dart';
 import '../models/code_type.dart';
 import '../models/product.dart';
 import '../models/terminal.dart';
@@ -53,6 +54,62 @@ class _UploadScreenState extends State<UploadScreen> {
   }
 
   // ------------------------------ выгрузка ------------------------------
+
+  /// Нажатие главной кнопки. В файле с несколькими позициями сначала
+  /// запускается цикл по позициям, потом идут подтверждения и выгрузка,
+  /// в конце — «Завершить выгрузку».
+  Future<void> _primaryAction() async {
+    final provider = context.read<UploadProvider>();
+
+    if (provider.cycleFinished) {
+      provider.finishCycle();
+      return;
+    }
+
+    if (provider.cycleMode && !provider.cycleActive) {
+      if (!provider.hasToken) {
+        showSnack(
+          context,
+          'Не задан токен авторизации — обратитесь к администратору',
+          error: true,
+        );
+        return;
+      }
+      if (provider.selectedTerminal == null) {
+        showSnack(context, 'Сначала выберите терминал', error: true);
+        return;
+      }
+      provider.startCycle();
+      return;
+    }
+
+    await _upload();
+  }
+
+  /// Можно ли нажать главную кнопку.
+  bool _primaryEnabled(UploadProvider p) {
+    if (p.isUploading) return false;
+    if (p.cycleFinished) return true;
+    if (p.cycleMode && !p.cycleActive) return p.canStartCycle;
+    return p.canUpload;
+  }
+
+  /// Подпись главной кнопки.
+  String _primaryLabel(UploadProvider p) {
+    if (p.isUploading) return p.progressText ?? 'Отправка…';
+    if (p.cycleFinished) return 'Завершить выгрузку';
+    if (p.cycleMode && !p.cycleActive) {
+      return 'Выгрузить (позиций: ${p.positions.length}, кодов: ${p.allCodes.length})';
+    }
+    if (p.cycleActive) return 'Продолжить (${p.codes.length} кодов)';
+    return 'Выгрузить коды (${p.codes.length})';
+  }
+
+  IconData _primaryIcon(UploadProvider p) {
+    if (p.cycleFinished) return Icons.done_all;
+    if (p.cycleActive) return Icons.skip_next;
+    return Icons.send;
+  }
 
   Future<void> _upload() async {
     final provider = context.read<UploadProvider>();
@@ -189,24 +246,29 @@ class _UploadScreenState extends State<UploadScreen> {
         Text('Выгрузка кодов ЧЗ',
             style: Theme.of(context).textTheme.headlineSmall),
         const SizedBox(height: 16),
-        _section('1. Файл с кодами (столбец B)', _buildFileBlock(p)),
+        _section('1. Файл с кодами (столбец C)', _buildFileBlock(p)),
         _section('2. Терминал', _TerminalField(provider: p)),
-        _section('3. Товар', _ProductField(provider: p)),
-        _section('4. Тип товара (обязательно)', _CodeTypeField(provider: p)),
+        if (p.cycleMode)
+          _section('3. Позиция из файла', _PositionField(provider: p)),
+        _section(p.cycleMode ? '4. Товар' : '3. Товар',
+            _ProductField(provider: p)),
+        _section(
+            p.cycleMode
+                ? '5. Тип товара (обязательно)'
+                : '4. Тип товара (обязательно)',
+            _CodeTypeField(provider: p)),
         const SizedBox(height: 8),
         SizedBox(
           height: 48,
           child: FilledButton.icon(
-            onPressed: p.canUpload ? _upload : null,
+            onPressed: _primaryEnabled(p) ? _primaryAction : null,
             icon: p.isUploading
                 ? const SizedBox(
                     width: 18,
                     height: 18,
                     child: CircularProgressIndicator(strokeWidth: 2))
-                : const Icon(Icons.send),
-            label: Text(p.isUploading
-                ? (p.progressText ?? 'Отправка…')
-                : 'Выгрузить коды (${p.codes.length})'),
+                : Icon(_primaryIcon(p)),
+            label: Text(_primaryLabel(p)),
           ),
         ),
         if (!p.isUploading && _missingReason(p) != null) ...[
@@ -233,8 +295,15 @@ class _UploadScreenState extends State<UploadScreen> {
     if (!p.hasToken) {
       return 'Не задан токен авторизации — обратитесь к администратору.';
     }
-    if (p.codes.isEmpty) return 'Добавьте файл с кодами (.xlsx, столбец B).';
+    if (p.allCodes.isEmpty) {
+      return 'Добавьте файл с кодами (.xlsx, столбец C).';
+    }
     if (p.selectedTerminal == null) return 'Выберите терминал из списка.';
+    if (p.cycleMode && !p.cycleActive) {
+      return 'В файле ${p.positions.length} позиций: нажмите «Выгрузить» — '
+          'позиции пойдут по очереди, каждая отдельной записью в истории.';
+    }
+    if (p.cycleFinished) return null;
     if (p.selectedProduct == null) return 'Выберите товар из справочника.';
     if (p.codeType == null) {
       return 'Выберите тип товара — без него кнопка «Выгрузить» неактивна.';
@@ -337,8 +406,16 @@ class _UploadScreenState extends State<UploadScreen> {
                     icon: Icons.error,
                     color: Colors.red,
                     text: 'Ошибок формата: ${parsed.errors.length}'),
+              if (parsed.positions.length > 1)
+                StatChip(
+                    icon: Icons.layers_outlined,
+                    color: Colors.indigo,
+                    text: 'Позиций в файле: ${parsed.positions.length}'),
               // Наименование товара из ячейки F2 файла — слева от кнопки сброса.
-              if (parsed.hasProductInfo)
+              // Плашка с товаром из F2 нужна только для файла с одной
+              // позицией: у файла с заказом товаров много, их показывает
+              // блок «Позиция из файла».
+              if (parsed.hasProductInfo && !p.cycleMode)
                 _ProductFromFileBadge(
                   name: parsed.productNameFromFile!,
                   idFromFile: parsed.productIdFromFile,
@@ -858,6 +935,134 @@ class _DuplicatesDialog extends StatelessWidget {
           onPressed: fresh > 0 ? () => Navigator.pop(context, true) : null,
           child: Text('Загрузить только новые ($fresh)'),
         ),
+      ],
+    );
+  }
+}
+
+/// Блок цикла по позициям файла.
+///
+/// Пока цикл не запущен — показывает, из каких позиций состоит файл.
+/// Во время цикла — какая позиция сейчас и что уже выгружено.
+class _PositionField extends StatelessWidget {
+  final UploadProvider provider;
+  const _PositionField({required this.provider});
+
+  @override
+  Widget build(BuildContext context) {
+    final p = provider;
+    final scheme = Theme.of(context).colorScheme;
+    final positions = p.positions;
+
+    if (!p.cycleActive) {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            'В файле ${positions.length} позиций. Нажмите «Выгрузить» — начнётся '
+            'цикл: позиция подставляется по наименованию, вы подтверждаете её '
+            'кнопкой «Продолжить», коды уходят на терминал, после чего берутся '
+            'следующие коды файла. Каждая позиция ложится в историю отдельной '
+            'записью.',
+            style: TextStyle(color: scheme.onSurfaceVariant, fontSize: 12.5),
+          ),
+          const SizedBox(height: 8),
+          _positionsList(positions, currentIndex: -1),
+        ],
+      );
+    }
+
+    if (p.cycleFinished) {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            'Все позиции файла выгружены (${positions.length}). '
+            'Нажмите «Завершить выгрузку», чтобы закрыть цикл.',
+            style: TextStyle(
+                color: Colors.green.shade800, fontWeight: FontWeight.w600),
+          ),
+          const SizedBox(height: 8),
+          _positionsList(positions, currentIndex: positions.length),
+        ],
+      );
+    }
+
+    final pos = p.currentPosition!;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text('Позиция ${p.cycleIndex + 1} из ${positions.length}',
+            style: Theme.of(context).textTheme.titleSmall),
+        const SizedBox(height: 4),
+        Text(pos.label, style: const TextStyle(fontWeight: FontWeight.w600)),
+        const SizedBox(height: 8),
+        Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          children: [
+            StatChip(
+                icon: Icons.qr_code_2,
+                color: Colors.indigo,
+                text: 'Кодов: ${pos.codes.length}'),
+            if (pos.idFromFile != null)
+              StatChip(
+                  icon: Icons.tag,
+                  color: scheme.onSurfaceVariant,
+                  text: 'ID 1С: ${pos.idFromFile}'),
+            if (pos.gtin != null && pos.gtin!.isNotEmpty)
+              StatChip(
+                  icon: Icons.numbers,
+                  color: scheme.onSurfaceVariant,
+                  text: 'ГТИН: ${pos.gtin}'),
+          ],
+        ),
+        const SizedBox(height: 8),
+        _positionsList(positions, currentIndex: p.cycleIndex),
+      ],
+    );
+  }
+
+  /// Список позиций: выгруженные — зелёные, текущая — выделена.
+  Widget _positionsList(List<CodePosition> positions,
+      {required int currentIndex}) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        for (var i = 0; i < positions.length; i++)
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 1),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Icon(
+                  i < currentIndex
+                      ? Icons.check_circle
+                      : i == currentIndex
+                          ? Icons.play_circle_outline
+                          : Icons.radio_button_unchecked,
+                  size: 16,
+                  color: i < currentIndex
+                      ? Colors.green
+                      : i == currentIndex
+                          ? Colors.indigo
+                          : Colors.grey,
+                ),
+                const SizedBox(width: 6),
+                Expanded(
+                  child: Text(
+                    '${i + 1}. ${positions[i].label} — '
+                    '${positions[i].codes.length} кодов',
+                    style: TextStyle(
+                      fontSize: 12.5,
+                      fontWeight:
+                          i == currentIndex ? FontWeight.w600 : FontWeight.normal,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
       ],
     );
   }

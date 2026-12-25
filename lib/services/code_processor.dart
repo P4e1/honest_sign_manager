@@ -1,5 +1,7 @@
 import 'dart:convert';
 
+import '../models/code_position.dart';
+
 /// Разделитель GS (ASCII 0x1D) — граница между полями DataMatrix.
 const gsSeparator = '\x1D';
 
@@ -91,6 +93,10 @@ class CodeParseResult {
   /// идентификатор, он не совпадает с ID справочника — только для справки.
   final String? productIdFromFile;
 
+  /// Позиции файла (товары) в порядке появления. У обычной выгрузки 1С
+  /// позиция одна, у файла с общим заказом — столько, сколько товаров в нём.
+  final List<CodePosition> positions;
+
   const CodeParseResult({
     required this.codes,
     required this.duplicatesInFile,
@@ -98,7 +104,11 @@ class CodeParseResult {
     this.structureSummary = const {},
     this.productNameFromFile,
     this.productIdFromFile,
+    this.positions = const [],
   });
+
+  /// В файле больше одной позиции — коды выгружаются циклом по позициям.
+  bool get hasMultiplePositions => positions.length > 1;
 
   /// Есть что показать пользователю для сверки.
   bool get hasProductInfo =>
@@ -238,7 +248,7 @@ class CodeProcessor {
 
       final decoded = decode(value);
       if (decoded == null) {
-        errors.add('Строка $rowNum: неверный формат «${_shorten(value)}»');
+        errors.add('Строка $rowNum: неверный формат «${shorten(value)}»');
         continue;
       }
 
@@ -260,7 +270,7 @@ class CodeProcessor {
   }
 
   /// Обрезает длинный код для сообщения об ошибке.
-  static String _shorten(String value, [int max = 40]) {
+  static String shorten(String value, [int max = 40]) {
     if (value.length <= max) return value;
     return '${value.substring(0, max)}…';
   }

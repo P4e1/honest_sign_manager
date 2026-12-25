@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 
+import '../models/code_position.dart';
 import '../models/code_type.dart';
 import '../models/marking_code.dart';
 import '../models/product.dart';
@@ -79,7 +80,35 @@ class UploadProvider extends ChangeNotifier {
   /// в справочнике. Показывается рядом с кнопкой сброса файла.
   String? nameMismatchWarning;
 
-  List<String> get codes => parsed?.codes ?? const [];
+  /// Все корректные коды файла.
+  List<String> get allCodes => parsed?.codes ?? const [];
+
+  /// Позиции (товары) файла в порядке появления.
+  List<CodePosition> get positions => parsed?.positions ?? const [];
+
+  /// В файле несколько позиций — выгрузка идёт по очереди, с подтверждением
+  /// каждой позиции.
+  bool get cycleMode => positions.length > 1;
+
+  /// Цикл по позициям запущен кнопкой «Выгрузить».
+  bool cycleActive = false;
+
+  /// Номер текущей позиции цикла, с нуля. После последней позиции становится
+  /// равен [positions.length] — это и есть конец цикла.
+  int cycleIndex = 0;
+
+  /// Конец цикла: все позиции выгружены, осталось нажать «Завершить выгрузку».
+  bool get cycleFinished => cycleActive && cycleIndex >= positions.length;
+
+  /// Текущая позиция цикла. null, пока цикл не запущен или уже закончен.
+  CodePosition? get currentPosition {
+    if (!cycleActive || cycleFinished) return null;
+    return positions[cycleIndex];
+  }
+
+  /// Коды, которые уйдут в терминал сейчас: у цикла — коды текущей позиции,
+  /// у файла с одной позицией — все коды файла.
+  List<String> get codes => currentPosition?.codes ?? allCodes;
 
   TerminalAddress? get terminal => selectedTerminal == null
       ? null
@@ -93,10 +122,20 @@ class UploadProvider extends ChangeNotifier {
 
   bool get canUpload =>
       !isUploading &&
+      !cycleFinished &&
       codes.isNotEmpty &&
       terminal != null &&
       selectedProduct != null &&
-      codeType != null;
+      codeType != null &&
+      (!cycleMode || cycleActive);
+
+  /// Можно начать цикл по позициям файла: терминал выбран, коды есть.
+  bool get canStartCycle =>
+      !isUploading &&
+      cycleMode &&
+      !cycleActive &&
+      allCodes.isNotEmpty &&
+      terminal != null;
 
   // ------------------------------ загрузка данных ------------------------------
 
@@ -171,7 +210,51 @@ class UploadProvider extends ChangeNotifier {
     nameMismatchWarning = null;
     productAutoSelected = false;
     codeType = null;
+    cycleActive = false;
+    cycleIndex = 0;
     notifyListeners();
+  }
+
+  // ------------------------------ цикл по позициям ------------------------------
+
+  /// Запускает цикл: первая позиция файла подставляется в справочник,
+  /// дальше человек подтверждает её кнопкой «Продолжить».
+  void startCycle() {
+    if (!cycleMode || cycleActive) return;
+    cycleActive = true;
+    cycleIndex = 0;
+    outcome = null;
+    _preparePosition();
+    notifyListeners();
+  }
+
+  /// Завершает цикл и очищает файл.
+  void finishCycle() {
+    cycleActive = false;
+    cycleIndex = 0;
+    clearFile();
+  }
+
+  /// Готовит текущую позицию: товар подставляется по наименованию, если
+  /// в справочнике нашлось однозначное совпадение, иначе человек выбирает сам.
+  void _preparePosition() {
+    selectedProduct = null;
+    productAutoSelected = false;
+    nameMismatchWarning = null;
+    final pos = currentPosition;
+    if (pos != null) _autoSelectByName(pos.name);
+  }
+
+  /// Переход к следующей позиции цикла после удачной выгрузки.
+  void _advanceCycle() {
+    cycleIndex++;
+    if (cycleFinished) {
+      selectedProduct = null;
+      productAutoSelected = false;
+      nameMismatchWarning = null;
+      return;
+    }
+    _preparePosition();
   }
 
   /// Читает файл с кодами. Возвращает текст ошибки или null.
@@ -183,6 +266,8 @@ class UploadProvider extends ChangeNotifier {
       final result = await ExcelService.readCodes(path);
       fileName = name;
       parsed = result;
+      cycleActive = false;
+      cycleIndex = 0;
       // Тип выбирается осознанно для каждого файла — прошлый выбор не наследуем.
       codeType = null;
 
@@ -238,7 +323,8 @@ class UploadProvider extends ChangeNotifier {
   /// Проверяет, совпадает ли выбранный товар с названием из файла.
   /// Возвращает текст предупреждения или null, если всё в порядке.
   String? get checkSelectedProductAgainstFile {
-    final fromFile = parsed?.productNameFromFile;
+    final fromFile =
+        currentPosition?.name ?? parsed?.productNameFromFile;
     final chosen = selectedProduct;
 
     if (fromFile == null || fromFile.isEmpty) return null;
@@ -430,10 +516,15 @@ class UploadProvider extends ChangeNotifier {
     progressText = null;
     outcome = UploadOutcome(success, message, status);
     if (success) {
-      // После успешной выгрузки файл сбрасываем, чтобы не отправить повторно.
-      fileName = null;
-      parsed = null;
-      codeType = null;
+      if (cycleActive) {
+        // В цикле файл остаётся: переходим к следующей позиции.
+        _advanceCycle();
+      } else {
+        // После успешной выгрузки файл сбрасываем, чтобы не отправить повторно.
+        fileName = null;
+        parsed = null;
+        codeType = null;
+      }
     }
     notifyListeners();
     return outcome!;
