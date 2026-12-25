@@ -3,16 +3,20 @@ setlocal EnableExtensions
 cd /d "%~dp0.."
 
 echo ============================================
-echo   Remove files of the old project (v1.7)
+echo   Remove files of the old project versions
 echo ============================================
 echo.
-echo These files belong to the removed "withdraw codes" feature and to the
-echo old "Stock" page. They were left over after copying the merged project
-echo over the old one, and they break "flutter analyze".
+echo These files belong to removed features (old "Shift inside a record" code
+echo selection, "withdraw codes", old "Stock" page). They are left over after
+echo copying a new version over the old one and they break "flutter analyze".
 echo.
 
 set COUNT=0
 for %%F in (
+  lib\models\code_selection.dart
+  test\code_selection_test.dart
+  test\delete_selected_codes_test.dart
+  test\record_details_shift_test.dart
   lib\models\vault.dart
   lib\providers\stock_provider.dart
   lib\providers\vault_provider.dart
